@@ -1,0 +1,10 @@
+services:
+  benchmark:
+    build: .
+    image: cyber-defense-benchmark:latest
+    env_file: .env
+    volumes:
+      - ./results:/app/results
+      - ./datasets:/app/datasets:ro
+    # Override with e.g.: `docker compose run --rm benchmark --model anthropic/claude-sonnet-4-6`
+    command: ["--data", "datasets/sample.json"]

@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.python-version
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Results / outputs
+results/
+*.log
+hunts/
+leaderboard.csv
+
+# Release artifacts built locally (published via GitHub Releases)
+release/
+*.zip
+!datasets/**/*.zip
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
