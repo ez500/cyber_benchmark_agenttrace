@@ -64,11 +64,14 @@ Your harness drives `env` via `env.reset()` / `env.step(action)`, where `action`
 ## Citing
 
 ```bibtex
-@misc{simbian2026cyberdefense,
-  title  = {Cyber Defense Benchmark},
-  author = {Simbian AI},
-  year   = {2026},
-  url    = {https://github.com/simbianai/cyber_defense_benchmark}
+@misc{chona2026cyberdefensebenchmarkagentic,
+      title={Cyber Defense Benchmark: Agentic Threat Hunting Evaluation for LLMs in SecOps}, 
+      author={Alankrit Chona and Igor Kozlov and Ambuj Kumar},
+      year={2026},
+      eprint={2604.19533},
+      archivePrefix={arXiv},
+      primaryClass={cs.CR},
+      url={https://arxiv.org/abs/2604.19533}, 
 }
 ```
 
