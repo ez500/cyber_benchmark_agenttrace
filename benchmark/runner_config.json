@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "rollouts": 5,
+  "max_queries": 50,
+  "max_iterations": 80,
+  "max_cost_usd_per_run": null,
+  "temperature": 0.0,
+  "timeout_s": 120,
+  "provider_concurrency": {
+    "openai": 1,
+    "anthropic": 1,
+    "vertex_ai": 10,
+    "gemini": 1,
+    "fireworks_ai": 1
+  }
+}

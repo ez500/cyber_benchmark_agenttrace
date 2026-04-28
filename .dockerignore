@@ -1,0 +1,41 @@
+# Tests, docs, and dev tooling.
+tests/
+*.md
+NOTICE
+LICENSE
+Makefile
+.editorconfig
+.pre-commit-config.yaml
+.github/
+.vscode/
+
+# Python dev artifacts.
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Local outputs (mounted as volumes at runtime, not baked in).
+benchmark/hunts/
+outputs/
+
+# Secrets and local env.
+.env
+.env.*
+!.env.example
+.gcp/
+
+# Git plumbing and tooling state.
+.git/
+.gitignore
+.gitattributes
+
+# OS / editor cruft.
+.DS_Store
+*.swp

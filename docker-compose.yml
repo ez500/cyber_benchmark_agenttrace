@@ -4,7 +4,17 @@ services:
     image: cyber-defense-benchmark:latest
     env_file: .env
     volumes:
-      - ./results:/app/results
-      - ./datasets:/app/datasets:ro
-    # Override with e.g.: `docker compose run --rm benchmark --model anthropic/claude-sonnet-4-6`
-    command: ["--data", "datasets/sample.json"]
+      - ./benchmark/hunts:/app/benchmark/hunts
+      - ./outputs:/app/outputs
+      # Mounted read-write so the entrypoints can unpack `sample.zip` into
+      # `sample.json` / `sample_flags.json` on first run.
+      - ./datasets:/app/datasets
+      # Optional: drop a GCP service-account JSON at `./.gcp/credentials.json`
+      # and point `GOOGLE_APPLICATION_CREDENTIALS` at `/app/.gcp/credentials.json`
+      # in `.env` to enable `vertex_ai/*` models.
+      - ./.gcp:/app/.gcp:ro
+    # Default: run the multi-model benchmark.
+    # Override the command to run other CLIs:
+    #   docker compose run --rm benchmark cdb-plots
+    #   docker compose run --rm benchmark cdb-run --data datasets/sample.json --model openai/gpt-5
+    command: ["cdb-runner", "--yes"]

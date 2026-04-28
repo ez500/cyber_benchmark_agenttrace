@@ -14,19 +14,21 @@ venv/
 .env.*
 !.env.example
 
-# Results / outputs
-results/
+# Hunt JSONs (regenerated locally)
 *.log
-hunts/
-leaderboard.csv
+benchmark/hunts/
 
-# Release artifacts built locally (published via GitHub Releases)
-release/
-*.zip
-!datasets/**/*.zip
+# Plot outputs built locally by `cdb-plots`.
+outputs/
+
+# Sample dataset is shipped as `datasets/sample.zip` (tracked) and unpacked
+# on first run by `benchmark.dataset_prep.ensure_unpacked`.
+datasets/sample.json
+datasets/sample_flags.json
 
 # Editor / OS
 .DS_Store
 .idea/
 .vscode/
 *.swp
+.gcp/

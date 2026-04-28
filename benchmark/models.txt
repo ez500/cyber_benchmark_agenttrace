@@ -1,0 +1,17 @@
+# LiteLLM model strings, one per line. Lines starting with `#` are ignored.
+# Costs (used by the runner's pre-confirmation prompt) live in `benchmark/reference/cost.json`.
+# Models not listed there require `--yes-unknown-cost`; debugging them is on you.
+#
+# Default selection: a small fast/cheap subset that exercises the pipeline
+# end-to-end without burning budget. Swap freely with anything from cost.json.
+anthropic/claude-opus-4-6
+anthropic/claude-opus-4-7
+anthropic/claude-sonnet-4-6
+fireworks_ai/accounts/fireworks/models/deepseek-v3p2
+fireworks_ai/accounts/fireworks/models/kimi-k2p5
+fireworks_ai/accounts/fireworks/models/kimi-k2p6
+fireworks_ai/accounts/fireworks/models/minimax-m2p7
+fireworks_ai/accounts/fireworks/models/qwen3p6-plus
+openai/gpt-5
+vertex_ai/gemini-3-flash-preview
+vertex_ai/gemini-3.1-pro-preview

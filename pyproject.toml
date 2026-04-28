@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cyber-defense-benchmark"
 version = "0.1.0"
-description = "Open-source benchmark for LLM threat-hunting agents."
+description = "Benchmark for LLM threat-hunting agents."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
@@ -19,11 +19,17 @@ classifiers = [
 ]
 
 dependencies = [
-    "litellm>=1.50",
+    "litellm>=1.83",
     "pydantic>=2.6",
     "gymnasium>=0.29",
     "numpy>=1.26",
     "python-dotenv>=1.0",
+    "pyyaml>=6",
+    "tenacity>=8",
+    "plotly>=5.20",
+    "kaleido>=1.0",
+    "pandas>=2.2",
+    "google-cloud-aiplatform>=1.74",
 ]
 
 [project.optional-dependencies]
@@ -31,9 +37,14 @@ dev = ["ruff>=0.5", "black>=24", "pytest>=8"]
 
 [project.scripts]
 cdb-run = "benchmark.run:main"
+cdb-runner = "benchmark.runner:main"
+cdb-plots = "benchmark.make_plots:main"
 
 [tool.setuptools.packages.find]
 include = ["benchmark*"]
+
+[tool.setuptools.package-data]
+"benchmark" = ["reference/*.json", "models.txt", "runner_config.json"]
 
 [tool.ruff]
 line-length = 100
