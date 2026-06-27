@@ -382,6 +382,38 @@ class UniversalHunter:
 
                 # Parse output
                 content_str = response.choices[0].message.content
+
+                # Emit a cognitive trace event for this LLM call. The
+                # auto-extractor in agenttrace only fires on string returns
+                # of instrumented functions; UniversalHunter.think returns
+                # a (HunterAction, ToolCallStatus) tuple, which the extractor
+                # ignores. Recording it directly here is the highest-signal
+                # event for an LLM benchmark (per-turn model/tokens/cost +
+                # reasoning text), so do it explicitly rather than relying on
+                # tag-based heuristics.
+                try:  # noqa: SIM105 — tracing must never crash the harness
+                    import agenttrace as _tracer  # local import, optional dep
+                    _alog = _tracer.get_logger()
+                    if _alog is not None:
+                        try:
+                            parsed_reasoning = json.loads(content_str).get("reasoning")
+                        except Exception:
+                            parsed_reasoning = None
+                        _alog.record_cognitive(
+                            thought=parsed_reasoning,
+                            model=self.model_name,
+                            prompt_tokens=prompt_this_call or None,
+                            completion_tokens=completion_this_call or None,
+                            total_tokens=(prompt_this_call + completion_this_call) or None,
+                            completion_summary=content_str[:500] if content_str else None,
+                            finish_reason=response_meta.get("finish_reason"),
+                            raw_stop_reason=response_meta.get("raw_stop_reason"),
+                            cost_usd=cost,
+                            cost_source=cost_source,
+                        )
+                except Exception:
+                    pass
+
                 action = HunterAction.model_validate_json(content_str)
 
                 # Anthropic extended-thinking multi-turn continuity: per
