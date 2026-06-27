@@ -30,6 +30,8 @@ COPY benchmark ./benchmark
 RUN pip install --upgrade pip && pip install -e .
 
 COPY datasets ./datasets
+COPY agenttrace/ ./agenttrace/
+COPY agent_logs ./agent_logs
 
 VOLUME ["/app/benchmark/hunts", "/app/outputs"]
 

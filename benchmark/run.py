@@ -10,11 +10,23 @@ from typing import List, Optional
 
 from dotenv import load_dotenv
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(PROJECT_ROOT / "agenttrace"))
+
+import agenttrace as tracer
+
 from benchmark.dataset_prep import ensure_unpacked
 from benchmark.gym import ThreatHuntEnv
 from benchmark.harness import run as run_harness
 
-DEFAULT_DATA = Path(__file__).resolve().parent.parent / "datasets" / "sample.json"
+DEFAULT_DATA = PROJECT_ROOT / "datasets" / "sample.json"
+
+AGENTTRACE_LOGS = PROJECT_ROOT / "agent_logs"
+
+tracer.init(enable_otel=True, auto_instrument=True, log_dir=AGENTTRACE_LOGS)
+
+run_logged_harness = tracer.instrument_agent(run_harness, name="CyberDefense_Harness")
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -46,7 +58,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     env = ThreatHuntEnv(data_path=args.data)
-    result = run_harness(
+    result = run_logged_harness(
         env,
         model=args.model,
         max_queries=args.max_queries,
