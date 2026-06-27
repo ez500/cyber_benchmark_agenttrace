@@ -37,8 +37,10 @@ Key design choices implemented here:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from trace_schema import SpanKind, TraceEvent, TraceSurface
@@ -59,6 +61,8 @@ try:
         BatchSpanProcessor,
         SimpleSpanProcessor,
         ConsoleSpanExporter,
+        SpanExporter,
+        SpanExportResult,
     )
     from opentelemetry.trace import (
         Link,
@@ -148,6 +152,98 @@ def _otel_value(value: Any) -> Any:
 
 
 # ────────────────────────────────────────────────────────────────────────
+# JSONL Span Exporter
+# ────────────────────────────────────────────────────────────────────────
+
+
+def _make_jsonl_span_exporter(jsonl_path: Path):
+    """
+    Build a SpanExporter that writes every OTel span (operational, cognitive,
+    contextual — including auto-instrumented httpx / sqlite3 / requests / etc.)
+    as a JSON line to ``jsonl_path``.
+
+    Why this exists: AgentTrace's auto-instrumented contextual spans (HTTP,
+    SQL) are emitted *directly* into the OTel tracer pipeline by the OTel
+    instrumentation libraries — they never flow through ``ALogger.record_*``,
+    so ``mirror_contextual_to_jsonl`` doesn't see them. To keep "everything
+    on disk" working for offline review of the JSONL, attach a second span
+    processor that taps the same OTel stream and mirrors spans to JSONL in
+    a schema close to ``TraceEvent.to_dict()``.
+
+    Spans emitted via ``OTelExporter.export_event`` are skipped here by
+    detecting the ``agenttrace.surface`` attribute we always set — those
+    are already written to JSONL by ALogger, so re-mirroring would double-
+    count.
+    """
+    if not _OTEL_AVAILABLE or SpanExporter is None:
+        return None
+
+    class _JsonlSpanExporter(SpanExporter):  # type: ignore[misc]
+        def __init__(self, path: Path):
+            self._path = path
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+
+        def export(self, spans):  # type: ignore[override]
+            try:
+                with open(self._path, "a", encoding="utf-8") as f:
+                    for span in spans:
+                        ctx = span.get_span_context()
+                        attrs = dict(span.attributes or {})
+                        # Avoid double-write for spans that already came from
+                        # AgentTrace's own ALogger pipeline; ALogger has
+                        # already persisted them as TraceEvent records. The
+                        # schema namespaces these attributes under `agent.*`
+                        # (see trace_schema.to_otel_attributes), so detect by
+                        # `agent.surface` (or `agent.event_id`, defensively).
+                        if "agent.surface" in attrs or "agent.event_id" in attrs:
+                            continue
+                        record = {
+                            "schema_version": "1.1",
+                            # This processor only writes spans that did NOT
+                            # come from ALogger (the filter above), so by
+                            # definition these are auto-instrumented
+                            # contextual spans (httpx, sqlite3, requests, …).
+                            "surface": "contextual",
+                            "trace_id": f"{ctx.trace_id:032x}",
+                            "span_id": f"{ctx.span_id:016x}",
+                            "parent_span_id": (
+                                f"{span.parent.span_id:016x}" if span.parent else None
+                            ),
+                            "name": span.name,
+                            "kind": str(span.kind),
+                            "start_time_ns": span.start_time,
+                            "end_time_ns": span.end_time,
+                            "duration_ns": (
+                                (span.end_time - span.start_time)
+                                if (span.start_time and span.end_time)
+                                else None
+                            ),
+                            "status": str(span.status.status_code)
+                            if getattr(span, "status", None)
+                            else None,
+                            "instrumentation": (
+                                span.instrumentation_scope.name
+                                if getattr(span, "instrumentation_scope", None)
+                                else None
+                            ),
+                            "attributes": {k: v for k, v in attrs.items()},
+                        }
+                        f.write(json.dumps(record, default=str) + "\n")
+            except Exception as e:  # pragma: no cover — defensive: never crash
+                logger.debug(f"JSONL span mirror failed (non-critical): {e}")
+                return SpanExportResult.FAILURE  # type: ignore[union-attr]
+            return SpanExportResult.SUCCESS  # type: ignore[union-attr]
+
+        def shutdown(self):  # type: ignore[override]
+            return None
+
+        def force_flush(self, timeout_millis: int = 30000):  # type: ignore[override]
+            return True
+
+    return _JsonlSpanExporter(jsonl_path)
+
+
+# ────────────────────────────────────────────────────────────────────────
 # OTel Span Exporter
 # ────────────────────────────────────────────────────────────────────────
 
@@ -167,6 +263,7 @@ class OTelExporter:
             endpoint: Optional[str] = None,
             use_batch: bool = True,
             resource_attributes: Optional[Dict[str, str]] = None,
+            jsonl_mirror_path: Optional[Path] = None,
     ):
         self._tracer = None
         self._provider = None
@@ -201,6 +298,18 @@ class OTelExporter:
                 return
             self._processor = processor_cls(span_exporter)
             self._provider.add_span_processor(self._processor)
+
+            # Second span processor — mirrors every OTel span (including the
+            # auto-instrumented contextual ones for httpx / sqlite3 / etc.)
+            # to a JSONL file. Without this the contextual surface is
+            # invisible offline because the auto-instrumentors bypass
+            # ALogger entirely. Skipped if no path was provided.
+            if jsonl_mirror_path is not None:
+                jsonl_exporter = _make_jsonl_span_exporter(jsonl_mirror_path)
+                if jsonl_exporter is not None:
+                    self._provider.add_span_processor(
+                        SimpleSpanProcessor(jsonl_exporter)  # type: ignore[misc]
+                    )
 
             # Install provider only if a global one has not already been set
             # (avoid clobbering an embedding application's tracer provider).

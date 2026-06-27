@@ -445,9 +445,20 @@ def init(
     otel_exporter = None
     if enable_otel:
         try:
+            # Pass the JSONL path to the exporter so a second span processor
+            # mirrors *every* OTel span (including the auto-instrumented
+            # contextual ones from httpx / sqlite3 / requests / etc.) to
+            # disk. Otherwise those spans only reach the console exporter
+            # and the user sees zero contextual events in traces.jsonl.
+            jsonl_mirror = (
+                (log_dir / "traces.jsonl")
+                if mirror_contextual_to_jsonl and log_dir is not None
+                else None
+            )
             otel_exporter = OTelExporter(
                 service_name=service_name,
                 endpoint=otel_endpoint,
+                jsonl_mirror_path=jsonl_mirror,
             )
         except Exception as e:
             logger.warning(f"Failed to initialize OTel exporter: {e}")
