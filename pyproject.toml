@@ -33,7 +33,9 @@ dependencies = [
     "opentelemetry-instrumentation-openai",
     "opentelemetry-instrumentation-httpx",
     "opentelemetry-instrumentation-sqlite3",
-    "opentelemetry-exporter-otlp"
+    "opentelemetry-exporter-otlp",
+    "opentelemetry-exporter-otlp-proto-grpc"
+
 ]
 
 [project.optional-dependencies]

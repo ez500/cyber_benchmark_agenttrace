@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import List, Optional
+
 
 from dotenv import load_dotenv
 
@@ -24,17 +26,25 @@ DEFAULT_DATA = PROJECT_ROOT / "datasets" / "sample.json"
 
 AGENTTRACE_LOGS = PROJECT_ROOT / "agent_logs"
 
-# `mirror_contextual_to_jsonl=True` so HTTP/SQL contextual spans emitted by
-# the OTel auto-instrumentors are also mirrored to `agent_logs/traces.jsonl`.
-# Without it, contextual events only land on the OTel pipeline (console
-# exporter by default), so offline inspection of the JSONL would see only
-# operational/cognitive events.
+# Streaming vs offline:
+#   * If `OTEL_EXPORTER_OTLP_ENDPOINT` is set (e.g. `http://jaeger:4317`),
+#     AgentTrace streams every span to that OTLP collector — Jaeger picks
+#     them up and renders the causal tree under the configured service.
+#   * If it's unset, the exporter falls back to the OTel console exporter
+#     and the JSONL mirror remains the only durable sink.
+#   * Set `AGENTTRACE_MIRROR_JSONL=0` to suppress the JSONL mirror entirely
+#     when you're only viewing in Jaeger and don't want a double sink.
+_otel_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or None
+_mirror_jsonl = os.getenv("AGENTTRACE_MIRROR_JSONL", "1").lower() not in ("0", "false", "no")
 tracer.init(
     enable_otel=True,
     auto_instrument=True,
     log_dir=AGENTTRACE_LOGS,
-    mirror_contextual_to_jsonl=True,
+    otel_endpoint=_otel_endpoint,
+    service_name=os.getenv("OTEL_SERVICE_NAME", "AgentTrace_logging"),
+    mirror_contextual_to_jsonl=_mirror_jsonl,
 )
+
 
 run_logged_harness = tracer.instrument_agent(run_harness, name="CyberDefense_Harness")
 # Sanity check: `instrument_agent` must return a wrapped callable. Earlier

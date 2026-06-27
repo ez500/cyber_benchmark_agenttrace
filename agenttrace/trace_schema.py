@@ -124,9 +124,7 @@ class TraceEvent:
     tags: Dict[str, str] = field(default_factory=dict)
     schema_version: str = SCHEMA_VERSION
 
-    # ────────────────────────────────────────────────────────────────────
     # Validation (consistency property)
-    # ────────────────────────────────────────────────────────────────────
 
     def validate(self) -> None:
         """
@@ -211,9 +209,7 @@ class TraceEvent:
         except SchemaValidationError:
             return False
 
-    # ────────────────────────────────────────────────────────────────────
     # Serialisation (interoperability property)
-    # ────────────────────────────────────────────────────────────────────
 
     def to_dict(self, omit_none: bool = False) -> Dict[str, Any]:
         """
@@ -404,9 +400,7 @@ class TraceEvent:
 
         return attrs
 
-    # ────────────────────────────────────────────────────────────────────
     # Convenience
-    # ────────────────────────────────────────────────────────────────────
 
     @property
     def is_error(self) -> bool:
@@ -436,14 +430,12 @@ class TraceEvent:
             return None
 
 
-# ────────────────────────────────────────────────────────────────────────
 # Surface body builders
 #
 # Each builder returns a ``Dict[str, Any]`` that ALogger embeds as
 # ``TraceEvent.body``. Builders are tolerant of None values (they are
 # omitted) and forward unknown kwargs via ``**extra`` so callers can attach
 # bespoke metadata without modifying the schema.
-# ────────────────────────────────────────────────────────────────────────
 
 
 def _populate(body: Dict[str, Any], **fields) -> Dict[str, Any]:

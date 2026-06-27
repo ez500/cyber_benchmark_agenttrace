@@ -51,12 +51,20 @@ sys.path.insert(0, str(ROOT / "agenttrace"))
 import agenttrace as tracer  # noqa: E402
 
 AGENTTRACE_LOGS = ROOT / "agent_logs"
+# When OTEL_EXPORTER_OTLP_ENDPOINT is set (e.g. `http://jaeger:4317`),
+# spans stream to that OTLP collector instead of (or in addition to) the
+# console exporter. See `benchmark/run.py` for the full discussion.
+_otel_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or None
+_mirror_jsonl = os.getenv("AGENTTRACE_MIRROR_JSONL", "1").lower() not in ("0", "false", "no")
 tracer.init(
     enable_otel=True,
     auto_instrument=True,
     log_dir=AGENTTRACE_LOGS,
-    mirror_contextual_to_jsonl=True,
+    otel_endpoint=_otel_endpoint,
+    service_name=os.getenv("OTEL_SERVICE_NAME", "AgentTrace_logging"),
+    mirror_contextual_to_jsonl=_mirror_jsonl,
 )
+
 run_harness = tracer.instrument_agent(run_harness, name="CyberDefense_Harness")
 # Class-level monkey-patch so every per-rollout instance picks up the
 # nested operational spans (see benchmark/run.py for the same rationale).

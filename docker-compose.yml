@@ -3,6 +3,17 @@ services:
     build: .
     image: cyber-defense-benchmark:latest
     env_file: .env
+    # OTEL_EXPORTER_OTLP_ENDPOINT, when set, makes AgentTrace stream every
+    # span (operational/cognitive/contextual) to Jaeger via OTLP/gRPC
+    # instead of (or in addition to) writing JSONL. Leave unset for the
+    # offline JSONL-only workflow. The `jaeger` profile below brings up a
+    # local all-in-one Jaeger and wires this endpoint automatically.
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      - OTEL_SERVICE_NAME=${OTEL_SERVICE_NAME:-AgentTrace_logging}
+      # Set AGENTTRACE_MIRROR_JSONL=0 to disable JSONL mirroring when you
+      # only want spans to land in Jaeger. Defaults to enabled.
+      - AGENTTRACE_MIRROR_JSONL=${AGENTTRACE_MIRROR_JSONL:-1}
     volumes:
       - ./benchmark/hunts:/app/benchmark/hunts
       - ./outputs:/app/outputs
@@ -20,3 +31,27 @@ services:
     #   docker compose run --rm benchmark cdb-plots
     #   docker compose run --rm benchmark cdb-run --data datasets/sample.json --model openai/gpt-5
     command: ["cdb-runner", "--yes"]
+
+  # ──────────────────────────────────────────────────────────────────────
+  # Local Jaeger all-in-one for FOS visualization of AgentTrace spans.
+  #
+  # Bring up with:    docker compose --profile jaeger up -d jaeger
+  # UI:               http://localhost:16686  (service: AgentTrace_logging)
+  # OTLP/gRPC ingest: jaeger:4317   (use this from the `benchmark` container)
+  # OTLP/HTTP ingest: jaeger:4318
+  #
+  # Then run the benchmark pointing at it:
+  #   OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317 \
+  #     docker compose run --rm benchmark \
+  #       cdb-run --model anthropic/claude-sonnet-4-6
+  # ──────────────────────────────────────────────────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    profiles: ["jaeger"]
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686"   # Jaeger UI
+      - "4317:4317"     # OTLP gRPC
+      - "4318:4318"     # OTLP HTTP
+

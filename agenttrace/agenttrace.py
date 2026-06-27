@@ -144,7 +144,7 @@ class ALogger:
             # Use a combined trace log for all surfaces
             self._jsonl_path = log_dir / "traces.jsonl"
 
-    # Recording methods──────────
+    # Recording methods
 
     def record_operational(
             self,
@@ -331,7 +331,7 @@ class ALogger:
         self._write_event(event)
         return event
 
-    # Internal write logic───────
+    # Internal write logic
 
     def _write_event(self, event: TraceEvent):
         """
@@ -387,7 +387,7 @@ class ALogger:
         return self._events_written
 
 
-# Global logger instance─────────────
+# Global logger instance
 
 _logger_instance: Optional[ALogger] = None
 
@@ -397,15 +397,15 @@ def get_logger() -> Optional[ALogger]:
     return _logger_instance
 
 
-# Init───────────────────────────────
+# Init
 
 
 def init(
-        agent_name: str = "MXDR_agent",
+        agent_name: str = "AgentTrace_agent",
         log_dir: Optional[Path] = None,
         enable_otel: bool = True,
         otel_endpoint: Optional[str] = None,
-        service_name: str = "MXDR_logging",
+        service_name: str = "AgentTrace_logging",
         verbose: bool = False,
         auto_instrument: bool = True,
         mirror_contextual_to_jsonl: bool = False,
@@ -533,7 +533,7 @@ def shutdown():
     TraceContext.reset()
 
 
-# Instrumentation decorator──────────
+# Instrumentation decorator
 
 
 def instrument(
@@ -788,7 +788,7 @@ def _make_wrapper(
     return wrapper
 
 
-# Cognitive extraction───────────────
+# Cognitive extraction
 
 
 def _maybe_extract_cognitive(

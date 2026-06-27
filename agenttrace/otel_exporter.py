@@ -48,9 +48,7 @@ from trace_schema import SpanKind, TraceEvent, TraceSurface
 logger = logging.getLogger(__name__)
 
 
-# ────────────────────────────────────────────────────────────────────────
 # Lazy OpenTelemetry imports (optional dependency)
-# ────────────────────────────────────────────────────────────────────────
 
 _OTEL_AVAILABLE = False
 try:
@@ -92,9 +90,7 @@ except ImportError:  # pragma: no cover - exercised only when OTel is absent
     StatusCode = None  # type: ignore
 
 
-# ────────────────────────────────────────────────────────────────────────
 # Helpers
-# ────────────────────────────────────────────────────────────────────────
 
 def _span_name_from_event(event: TraceEvent) -> str:
     """Derive a human-readable span name from a trace event."""
@@ -151,9 +147,7 @@ def _otel_value(value: Any) -> Any:
     return str(value)
 
 
-# ────────────────────────────────────────────────────────────────────────
 # JSONL Span Exporter
-# ────────────────────────────────────────────────────────────────────────
 
 
 def _make_jsonl_span_exporter(jsonl_path: Path):
@@ -243,9 +237,7 @@ def _make_jsonl_span_exporter(jsonl_path: Path):
     return _JsonlSpanExporter(jsonl_path)
 
 
-# ────────────────────────────────────────────────────────────────────────
 # OTel Span Exporter
-# ────────────────────────────────────────────────────────────────────────
 
 class OTelExporter:
     """
@@ -259,7 +251,7 @@ class OTelExporter:
 
     def __init__(
             self,
-            service_name: str = "MXDR_logging",
+            service_name: str = "AgentTrace_logging",
             endpoint: Optional[str] = None,
             use_batch: bool = True,
             resource_attributes: Optional[Dict[str, str]] = None,
@@ -331,9 +323,7 @@ class OTelExporter:
             logger.warning(f"Failed to initialize OTel exporter: {e}")
             self._enabled = False
 
-    # ────────────────────────────────────────────────────────────────────
     # Transport selection
-    # ────────────────────────────────────────────────────────────────────
 
     @staticmethod
     def _build_exporter(endpoint: Optional[str]) -> Tuple[Any, str]:
@@ -347,14 +337,27 @@ class OTelExporter:
         Returns (exporter, transport_label).
         """
         if endpoint:
-            # Try gRPC first
-            try:
-                from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-                    OTLPSpanExporter as GRPCExporter,
-                )
-                return GRPCExporter(endpoint=endpoint), f"otlp-grpc:{endpoint}"
-            except Exception as e:
-                logger.debug(f"OTLP/gRPC unavailable ({e}); trying OTLP/HTTP")
+            # Plain-HTTP endpoints (e.g. `http://jaeger:4317`) need
+            # insecure=True on the gRPC exporter or the OTLP client will
+            # try TLS and fail with "CANCELLED" / handshake errors. We
+            # detect this from the scheme; an https:// endpoint or a
+            # bare host:port goes through with TLS defaults.
+            insecure = endpoint.startswith("http://")
+            # Route OTLP/HTTP endpoints (4318 / `/v1/traces`) straight to
+            # the HTTP exporter instead of the gRPC one — gRPC on 4318
+            # would silently fail.
+            looks_http = ":4318" in endpoint or endpoint.rstrip("/").endswith("/v1/traces")
+            if not looks_http:
+                try:
+                    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+                        OTLPSpanExporter as GRPCExporter,
+                    )
+                    return (
+                        GRPCExporter(endpoint=endpoint, insecure=insecure),
+                        f"otlp-grpc:{endpoint}",
+                    )
+                except Exception as e:
+                    logger.debug(f"OTLP/gRPC unavailable ({e}); trying OTLP/HTTP")
             try:
                 from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
                     OTLPSpanExporter as HTTPExporter,
@@ -362,6 +365,7 @@ class OTelExporter:
                 return HTTPExporter(endpoint=endpoint), f"otlp-http:{endpoint}"
             except Exception as e:
                 logger.debug(f"OTLP/HTTP unavailable ({e}); falling back to console")
+
 
         # Final fallback — console exporter for local development
         if ConsoleSpanExporter is None:
@@ -373,9 +377,7 @@ class OTelExporter:
         """Check whether OTel export is available and configured."""
         return self._enabled
 
-    # ────────────────────────────────────────────────────────────────────
     # Causal context propagation
-    # ────────────────────────────────────────────────────────────────────
 
     def _parent_context(self, event: TraceEvent):
         """
@@ -404,9 +406,7 @@ class OTelExporter:
             logger.debug(f"Failed to build parent context: {e}")
             return None
 
-    # ────────────────────────────────────────────────────────────────────
     # Export
-    # ────────────────────────────────────────────────────────────────────
 
     def export_event(self, event: TraceEvent) -> bool:
         """
@@ -467,9 +467,7 @@ class OTelExporter:
                 count += 1
         return count
 
-    # ────────────────────────────────────────────────────────────────────
     # Lifecycle
-    # ────────────────────────────────────────────────────────────────────
 
     def shutdown(self) -> None:
         """Shutdown the OTel exporter gracefully (flushes pending spans)."""
