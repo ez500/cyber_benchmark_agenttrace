@@ -18,15 +18,41 @@ import agenttrace as tracer
 
 from benchmark.dataset_prep import ensure_unpacked
 from benchmark.gym import ThreatHuntEnv
-from benchmark.harness import run as run_harness
+from benchmark.harness import UniversalHunter, run as run_harness
 
 DEFAULT_DATA = PROJECT_ROOT / "datasets" / "sample.json"
 
 AGENTTRACE_LOGS = PROJECT_ROOT / "agent_logs"
 
-tracer.init(enable_otel=True, auto_instrument=True, log_dir=AGENTTRACE_LOGS)
+# `mirror_contextual_to_jsonl=True` so HTTP/SQL contextual spans emitted by
+# the OTel auto-instrumentors are also mirrored to `agent_logs/traces.jsonl`.
+# Without it, contextual events only land on the OTel pipeline (console
+# exporter by default), so offline inspection of the JSONL would see only
+# operational/cognitive events.
+tracer.init(
+    enable_otel=True,
+    auto_instrument=True,
+    log_dir=AGENTTRACE_LOGS,
+    mirror_contextual_to_jsonl=True,
+)
 
 run_logged_harness = tracer.instrument_agent(run_harness, name="CyberDefense_Harness")
+# Sanity check: `instrument_agent` must return a wrapped callable. Earlier
+# versions silently no-op'd on plain functions; surface that loudly here so
+# a regression doesn't quietly disable tracing again.
+assert callable(run_logged_harness), "instrument_agent did not return a callable"
+
+# Class-level wrapping: monkey-patches every future instance so the
+# per-turn `env.step(sql)` / `agent.think(obs)` calls land as nested
+# operational spans under the outer harness span. Without this, the only
+# events on disk are the single outer harness start/complete pair (which is
+# all the previous run produced).
+tracer.instrument_agent(
+    ThreatHuntEnv,
+    name="ThreatHuntEnv",
+    methods=["reset", "step", "set_get_flags_in_submitted", "close"],
+)
+tracer.instrument_agent(UniversalHunter, name="ThreatHunter", methods=["think"])
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:

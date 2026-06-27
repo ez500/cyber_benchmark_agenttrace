@@ -6,6 +6,8 @@ services:
     volumes:
       - ./benchmark/hunts:/app/benchmark/hunts
       - ./outputs:/app/outputs
+      # AgentTrace JSONL traces land here; mount so they survive the container.
+      - ./agent_logs:/app/agent_logs
       # Mounted read-write so the entrypoints can unpack `sample.zip` into
       # `sample.json` / `sample_flags.json` on first run.
       - ./datasets:/app/datasets

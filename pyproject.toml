@@ -31,6 +31,8 @@ dependencies = [
     "pandas>=2.2",
     "google-cloud-aiplatform>=1.74",
     "opentelemetry-instrumentation-openai",
+    "opentelemetry-instrumentation-httpx",
+    "opentelemetry-instrumentation-sqlite3",
     "opentelemetry-exporter-otlp"
 ]
 

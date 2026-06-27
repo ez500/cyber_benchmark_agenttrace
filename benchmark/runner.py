@@ -36,10 +36,36 @@ from dotenv import load_dotenv
 
 from benchmark.dataset_prep import ensure_unpacked
 from benchmark.gym import ThreatHuntEnv
-from benchmark.harness import run as run_harness
+from benchmark.harness import UniversalHunter, run as run_harness
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = Path(__file__).resolve().parent
+
+# AgentTrace lives next to `benchmark/` as a flat module, not on the install
+# path. Add it to sys.path before import so the default `cdb-runner`
+# entrypoint also produces JSONL traces in `agent_logs/` (otherwise only the
+# `cdb-run` smoke entrypoint emits any). Wrapped via instrument_agent so each
+# rollout's harness call gets an operational span.
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "agenttrace"))
+import agenttrace as tracer  # noqa: E402
+
+AGENTTRACE_LOGS = ROOT / "agent_logs"
+tracer.init(
+    enable_otel=True,
+    auto_instrument=True,
+    log_dir=AGENTTRACE_LOGS,
+    mirror_contextual_to_jsonl=True,
+)
+run_harness = tracer.instrument_agent(run_harness, name="CyberDefense_Harness")
+# Class-level monkey-patch so every per-rollout instance picks up the
+# nested operational spans (see benchmark/run.py for the same rationale).
+tracer.instrument_agent(
+    ThreatHuntEnv,
+    name="ThreatHuntEnv",
+    methods=["reset", "step", "set_get_flags_in_submitted", "close"],
+)
+tracer.instrument_agent(UniversalHunter, name="ThreatHunter", methods=["think"])
 DEFAULT_DATA = ROOT / "datasets" / "sample.json"
 DEFAULT_MODELS = PKG / "models.txt"
 DEFAULT_CONFIG = PKG / "runner_config.json"

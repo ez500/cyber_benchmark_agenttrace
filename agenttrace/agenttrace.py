@@ -486,7 +486,13 @@ def _activate_auto_instrumentation(verbose: bool = False) -> List[str]:
         ("opentelemetry.instrumentation.requests", "RequestsInstrumentor"),
         ("opentelemetry.instrumentation.urllib3", "URLLib3Instrumentor"),
         ("opentelemetry.instrumentation.urllib", "URLLibInstrumentor"),
+        # LiteLLM's HTTP client is httpx, not requests/urllib3 — without this
+        # the entire LLM-call surface is invisible to the contextual layer.
+        ("opentelemetry.instrumentation.httpx", "HTTPXClientInstrumentor"),
         ("opentelemetry.instrumentation.sqlalchemy", "SQLAlchemyInstrumentor"),
+        # benchmark.gym uses sqlite3 directly (not SQLAlchemy) for the
+        # in-memory `logs` table the agent queries via `env.step(sql)`.
+        ("opentelemetry.instrumentation.sqlite3", "SQLite3Instrumentor"),
         ("opentelemetry.instrumentation.redis", "RedisInstrumentor"),
     ]
     for module_path, class_name in instrumentations:
@@ -594,8 +600,45 @@ def instrument_agent(
                  public instance method is wrapped.
 
     Returns:
-        The same ``obj`` instance, now instrumented.
+        The same ``obj`` instance, now instrumented. If ``obj`` is a plain
+        function (or bound method), a wrapped callable is returned instead —
+        a convenience for harness entrypoints that aren't class-shaped.
     """
+    # Convenience: allow `instrument_agent(some_function, name="...")` so
+    # harness entrypoints (e.g. `benchmark.run.run_logged_harness`) don't
+    # need to construct a wrapper class just to get traced. Without this,
+    # the class-method loop below would silently no-op on functions
+    # (functions have no public method attributes), leaving the caller
+    # with an *unwrapped* callable and zero trace events.
+    import inspect
+    if inspect.isfunction(obj) or inspect.isbuiltin(obj) or inspect.ismethod(obj):
+        agent_name = name or getattr(obj, "__qualname__", getattr(obj, "__name__", "agent"))
+        method_name = getattr(obj, "__name__", "call")
+        if getattr(obj, "__agenttrace_instrumented__", False):
+            return obj
+        return _make_wrapper(obj, agent_name, method_name)
+
+    # Class-level instrumentation: monkey-patch the class itself so every
+    # instance constructed later inherits the wrappers. Required when the
+    # instance is created *inside* the code under test (e.g.
+    # `UniversalHunter(...)` constructed inside `run_harness`) and the
+    # caller never sees the instance to wrap it directly.
+    if inspect.isclass(obj):
+        cls_name = name or obj.__name__
+        target_methods = _select_methods(obj, methods)
+        for method_name in target_methods:
+            original = getattr(obj, method_name, None)
+            if original is None or not callable(original) or method_name.startswith("_"):
+                continue
+            if getattr(original, "__agenttrace_instrumented__", False):
+                continue
+            wrapped = _make_wrapper(original, cls_name, method_name)
+            try:
+                setattr(obj, method_name, wrapped)
+            except (AttributeError, TypeError) as e:
+                logger.debug(f"instrument_agent(class): skipped {method_name} ({e})")
+        return obj
+
     agent_name = name or type(obj).__name__
     target_methods = _select_methods(type(obj), methods)
     for method_name in target_methods:
