@@ -17,6 +17,10 @@ Design goals:
   - Composability (schema-consistent across all surfaces)
 """
 
+# TODO Figure out why separate traces for "GET" and "POST" but not for the rest, which are stuck in "agent.run.start"
+# TODO Figure out why every log has an "invalid parent span IDs=__; skipping clock skew adjustment" warning
+# TODO Figure out why every log with agent.think.complete tag doesn't show "agent.result_summary" in its extended tuple form but instead only shows "[tuple:2 items]"
+
 from __future__ import annotations
 
 import functools
