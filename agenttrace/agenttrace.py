@@ -17,11 +17,8 @@ Design goals:
   - Composability (schema-consistent across all surfaces)
 """
 
-# TODO Figure out why separate traces for "GET" and "POST" but not for the rest, which are stuck in "agent.run.start"
-# TODO Figure out why every log has an "invalid parent span IDs=__; skipping clock skew adjustment" warning
-# TODO Figure out why every log with agent.think.complete tag doesn't show "agent.result_summary" in its extended tuple form but instead only shows "[tuple:2 items]"
-
 from __future__ import annotations
+
 
 import functools
 import json
@@ -343,7 +340,7 @@ class ALogger:
         §Log Schema and Local Sinks:
 
           * Operational and cognitive → JSONL (always) + OTel (if enabled)
-          * Contextual               → OTel (primary)  + JSONL (optional mirror)
+          * Contextual → OTel (primary) + JSONL (optional mirror)
 
         OTel export failures degrade gracefully to JSONL (per §Implementation:
         "Exporter failures gracefully degrade to local JSONL").
@@ -697,15 +694,28 @@ def _make_wrapper(
     """
     Create an in-place wrapper that emits trace events (Algorithm 1).
 
-    The wrapper:
-    1. Generates or propagates trace_id and span_id
-    2. Records an operational START event
-    3. Calls the original function
-    4. Attempts cognitive extraction from the result
-    5. Records an operational COMPLETE or ERROR event
-    6. Returns the original result (preserving semantics)
+    The wrapper opens a real OTel span around each call (when OTel is
+    enabled), which gives us two critical guarantees:
+
+      1. ``opentelemetry.context`` is updated, so auto-instrumented spans
+         created *inside* the call (httpx POST, sqlite3 query, …) nest
+         under us instead of starting their own orphan trace.
+      2. Child AgentTrace events can use the OTel span's *actual*
+         ``span_id`` as their ``parent_span_id`` — which means Jaeger can
+         resolve the parent reference and stops warning "invalid parent
+         span IDs ... skipping clock skew adjustment".
+
+    When OTel is not active (no exporter / OTel uninstalled) we fall back
+    to the prior contextvars-only path so JSONL-only setups still work.
     """
     func_name = f"{agent_name}.{method_name}"
+
+    # Resolve lazily so import-time AgentTrace import doesn't fail if OTel
+    # is missing; we still hard-fall-back to the contextvars path below.
+    try:
+        from opentelemetry import trace as _otel_trace
+    except ImportError:  # pragma: no cover
+        _otel_trace = None  # type: ignore
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -713,10 +723,48 @@ def _make_wrapper(
         if alogger is None:
             return func(*args, **kwargs)
 
-        # 1. Generate trace/span IDs
-        trace_id = TraceContext.get_current_trace_id() or TraceContext.new_trace_id()
-        span_id = TraceContext.new_span_id()
-        parent_span_id = TraceContext.get_current_span_id() or None
+        # ── OTel-anchored path ────────────────────────────────────────
+        # We *always* open an OTel span when the SDK is present so that
+        # ``opentelemetry.context`` propagates through this call. The
+        # auto-instrumentors (httpx / sqlite3 / requests) read that
+        # context to find their parent; if we don't push our own span
+        # onto it, every HTTP call becomes a new root trace in Jaeger.
+        otel_span = None
+        otel_trace_id_hex = ""
+        otel_span_id_hex = ""
+        parent_span_id_hex: Optional[str] = None
+        otel_cm = None
+        if _otel_trace is not None:
+            try:
+                tracer = _otel_trace.get_tracer("agenttrace")
+                # ``start_as_current_span`` activates the span in the
+                # OTel context for the duration of the with-block.
+                otel_cm = tracer.start_as_current_span(func_name)
+                otel_span = otel_cm.__enter__()
+                ctx = otel_span.get_span_context()
+                if getattr(ctx, "trace_id", 0) and getattr(ctx, "span_id", 0):
+                    otel_trace_id_hex = f"{ctx.trace_id:032x}"
+                    otel_span_id_hex = f"{ctx.span_id:016x}"
+                # Resolve the parent span_id from OTel's perspective so
+                # nesting in Jaeger refers to a span that actually exists
+                # (rather than the contextvars-only span_id we used to
+                # invent, which had no corresponding OTel span).
+                parent = getattr(otel_span, "parent", None)
+                if parent is not None and getattr(parent, "span_id", 0):
+                    parent_span_id_hex = f"{parent.span_id:016x}"
+            except Exception as e:  # pragma: no cover — defensive
+                logger.debug(f"OTel span open failed (non-critical): {e}")
+                otel_span = None
+                otel_cm = None
+
+        # 1. Trace/span IDs — prefer OTel's so cross-system references
+        # actually resolve. Fall back to the contextvars-based IDs if
+        # OTel didn't give us anything.
+        trace_id = otel_trace_id_hex or TraceContext.get_current_trace_id() or TraceContext.new_trace_id()
+        span_id = otel_span_id_hex or TraceContext.new_span_id()
+        if parent_span_id_hex is None:
+            parent_span_id_hex = TraceContext.get_current_span_id() or None
+        parent_span_id = parent_span_id_hex
 
         # 2. Record START event
         # Per AgentTrace §Operational Surface, start/complete events are
@@ -730,7 +778,12 @@ def _make_wrapper(
             args_count=len(args) + len(kwargs),
         )
 
-        # Set context for nested spans
+        # Update contextvars so AgentTrace events recorded inside the
+        # call (e.g. UniversalHunter.think's explicit `record_cognitive`)
+        # nest under us. The OTel context is already updated by
+        # `start_as_current_span` above.
+        prev_trace = TraceContext.get_current_trace_id()
+        prev_span = TraceContext.get_current_span_id()
         TraceContext.set_trace_context(trace_id, span_id, agent_name)
         t0 = time.monotonic()
 
@@ -757,12 +810,6 @@ def _make_wrapper(
                 result_type=type(result).__name__,
             )
 
-            # Restore parent context
-            if parent_span_id:
-                TraceContext.set_trace_context(trace_id, parent_span_id, agent_name)
-            else:
-                TraceContext.reset()
-
             return result
 
         except Exception as e:
@@ -774,15 +821,28 @@ def _make_wrapper(
                 duration_ms=duration_ms,
                 error=repr(e),
             )
-
-            # Restore parent context
-            if parent_span_id:
-                TraceContext.set_trace_context(trace_id, parent_span_id, agent_name)
-            else:
-                TraceContext.reset()
-
+            # Surface the failure on the OTel span too so Jaeger marks it red.
+            if otel_span is not None:
+                try:
+                    from opentelemetry.trace import Status, StatusCode
+                    otel_span.set_status(Status(StatusCode.ERROR, repr(e)))
+                    otel_span.record_exception(e)
+                except Exception:
+                    pass
             # Re-raise to preserve semantics
             raise
+        finally:
+            # Restore parent contextvars
+            if prev_trace or prev_span:
+                TraceContext.set_trace_context(prev_trace, prev_span, agent_name)
+            else:
+                TraceContext.reset()
+            # Close the OTel span (does nothing if open failed).
+            if otel_cm is not None:
+                try:
+                    otel_cm.__exit__(None, None, None)
+                except Exception:
+                    pass
 
     # Mark the wrapper so instrument_agent() can detect double-instrumentation.
     try:
@@ -790,6 +850,7 @@ def _make_wrapper(
     except (AttributeError, TypeError):
         pass
     return wrapper
+
 
 
 # Cognitive extraction
@@ -994,8 +1055,25 @@ def _summarize_args(args: tuple, kwargs: dict) -> str:
     return ", ".join(parts) if parts else ""
 
 
-def _summarize_value(value: Any) -> str:
-    """Create a short string summary of a value."""
+# Caps on recursive expansion of containers in result_summary / args_summary.
+# Without these a deeply-nested object could blow up the trace size; with
+# them you still get to see, e.g. `(HunterAction, ToolCallStatus)` instead
+# of the opaque `[tuple:2 items]` that motivated this change.
+_SUMMARY_MAX_DEPTH = 3
+_SUMMARY_MAX_ITEMS = 6
+
+
+def _summarize_value(value: Any, _depth: int = 0) -> str:
+    """
+    Create a short string summary of a value.
+
+    Containers (list / tuple / dict) are expanded one level per recursion
+    up to ``_SUMMARY_MAX_DEPTH`` so callers see ``(HunterAction:..., ToolCallStatus:...)``
+    instead of the prior opaque ``[tuple:2 items]``. Pydantic-style
+    objects also get a tiny field digest so e.g.
+    ``HunterAction(tool='run_sql', sql_query='SELECT ...', ...)`` is
+    visible at a glance in Jaeger / JSONL.
+    """
     if value is None:
         return "None"
     if isinstance(value, (str, bytes)):
@@ -1003,10 +1081,44 @@ def _summarize_value(value: Any) -> str:
         return f"'{s[:80]}{'...' if len(s) > 80 else ''}'"
     if isinstance(value, (int, float, bool)):
         return str(value)
+
+    # Containers: expand contents up to _SUMMARY_MAX_DEPTH so the user
+    # sees what's inside the tuple instead of `[tuple:2 items]`.
     if isinstance(value, (list, tuple)):
-        return f"[{type(value).__name__}:{len(value)} items]"
+        if _depth >= _SUMMARY_MAX_DEPTH:
+            return f"[{type(value).__name__}:{len(value)} items]"
+        items = list(value)[:_SUMMARY_MAX_ITEMS]
+        rendered = ", ".join(_summarize_value(v, _depth + 1) for v in items)
+        ellipsis = ", ..." if len(value) > _SUMMARY_MAX_ITEMS else ""
+        open_, close_ = ("(", ")") if isinstance(value, tuple) else ("[", "]")
+        return f"{open_}{rendered}{ellipsis}{close_}"
     if isinstance(value, dict):
-        return f"[dict:{len(value)} keys]"
+        if _depth >= _SUMMARY_MAX_DEPTH:
+            return f"[dict:{len(value)} keys]"
+        items = list(value.items())[:_SUMMARY_MAX_ITEMS]
+        rendered = ", ".join(
+            f"{k}={_summarize_value(v, _depth + 1)}" for k, v in items
+        )
+        ellipsis = ", ..." if len(value) > _SUMMARY_MAX_ITEMS else ""
+        return f"{{{rendered}{ellipsis}}}"
+
+    # Pydantic / dataclass-style objects: show a tiny digest of public
+    # fields. Tried last so we don't accidentally walk into a giant DB
+    # connection or LLM response object.
+    if _depth < _SUMMARY_MAX_DEPTH:
+        # Pydantic v2 BaseModel
+        dump = getattr(value, "model_dump", None)
+        if callable(dump):
+            try:
+                return f"{type(value).__name__}({_summarize_value(dump(), _depth + 1)})"
+            except Exception:
+                pass
+        # dataclass-like: has __dict__ and isn't a giant runtime object
+        d = getattr(value, "__dict__", None)
+        if isinstance(d, dict) and 0 < len(d) <= 12:
+            return f"{type(value).__name__}({_summarize_value(d, _depth + 1)})"
+
     if hasattr(value, "__class__"):
         return f"[{value.__class__.__name__}]"
     return str(value)[:100]
+

@@ -389,11 +389,18 @@ class OTelExporter:
         """
         if NonRecordingSpan is None or SpanContext is None or set_span_in_context is None:
             return None
-        parent_span_id = event.parent_span_id or event.span_id
+        # Don't self-parent: if the event has no parent, it's a root —
+        # let OTel start a new root span context rather than referencing
+        # a span_id that doesn't (yet) exist. Self-parenting was the
+        # source of Jaeger's "invalid parent span IDs ... skipping clock
+        # skew adjustment" warnings on every root event.
+        if not event.parent_span_id:
+            return None
         trace_id_int = _hex_to_int(event.trace_id, 32)
-        span_id_int = _hex_to_int(parent_span_id, 16)
+        span_id_int = _hex_to_int(event.parent_span_id, 16)
         if trace_id_int is None or span_id_int is None:
             return None
+
         try:
             ctx = SpanContext(
                 trace_id=trace_id_int,
