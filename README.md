@@ -4,6 +4,15 @@ A benchmark for **LLM threat-hunting agents**. Run the Docker container and you'
 
 Built by [Simbian AI](https://simbian.ai).
 
+To test AgentTrace, use the following commands:
+
+```bash
+docker compose --profile jaeger up -d jaeger
+docker compose run --rm benchmark cdb-run --model anthropic/claude-haiku-4-5 --max-iterations 3 --max-queries 3
+```
+
+Go to http://localhost:16686/ for Jaeger UI.
+
 ## Quickstart
 
 ```bash
